@@ -39,6 +39,7 @@ var (
 	gist_carregado     bool = true
 	webhooks_bridge    []string
 	PALAVRA_MONITORADA string
+	palavras		  []string
 	Tonga              string
 )
 
@@ -392,14 +393,19 @@ func HandleUndo(s *discordgo.Session, m *discordgo.MessageCreate) {
 	)
 }
 
-func HandlePalavraMonitorada(s *discordgo.Session, m *discordgo.MessageCreate, palavra string) {
+func HandlePalavraMonitorada(s *discordgo.Session, m *discordgo.MessageCreate, palavras []string) {
 	content := strings.ToLower(m.Content)
-	palavra = strings.ToLower(palavra)
 
-	if !strings.Contains(content, palavra) {
-		return
+	for _, palavra := range palavras {
+		palavra = strings.ToLower(palavra)
+		if strings.Contains(content, palavra) {
+			HandlePalavra(s, m, palavra)
+			return
+		}
 	}
+}
 
+func HandlePalavra(s *discordgo.Session, m *discordgo.MessageCreate, palavra string) {
 	counter, err := utils.Load_WordCounter(WORD_COUNTER_PATH)
 	if err != nil {
 		log.Println("load word counter:", err)
@@ -509,6 +515,7 @@ func loadConfig() error {
 	if PALAVRA_MONITORADA, err = requiredEnv("PALAVRA_MONITORADA"); err != nil {
 		return err
 	}
+	palavras = strings.Split(PALAVRA_MONITORADA, ",")
 	if Tonga, err = requiredEnv("TONGA"); err != nil {
 		return err
 	}
@@ -602,7 +609,7 @@ func messageCreate(s *discordgo.Session, m *discordgo.MessageCreate) {
 			return
 		}
 	}
-	HandlePalavraMonitorada(s, m, PALAVRA_MONITORADA)
+	HandlePalavraMonitorada(s, m, palavras)
 	utils.MaybeReact(s, m, Emojis)
 	utils.HandleFixEmbeds(s, m)
 	utils.Handler_ImgSexta(s, m)
