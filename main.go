@@ -26,8 +26,8 @@ import (
 )
 
 var (
-	n_mensagens        int64   = 195
-	permitidos                 = []string{"332298877665411084", "703322022494732303", "271218339311910912", "981279055414456341", "205508002394931200", "274615835019051008", "515989133840351242"}
+	n_mensagens        int64 = 195
+	permitidos         []string
 	midiacast          string  = "NÃO TEREMOS MAIS MIDIACAST"
 	inf                float64 = 0.99
 	mc                 *markov.MarkovChain
@@ -35,25 +35,16 @@ var (
 	Emojis             []*discordgo.Emoji
 	frasesCache        []utils.Frase
 	frasesMu           sync.RWMutex
-	Servers_permitidos = map[string]bool{
-		"715343022363246642":  true, //selerom
-		"918671270885851187":  true, //tonga
-		"828746329093177374":  true, //maia
-		"1235684622810222753": true, //ruan
-		"1452723817825964137": true, //gork 2
-		"1126363442652123167": true, //normal dimension
-
-	}
-	gist_carregado bool = true
-	// em ordem: geral, artes, tech
-	webhooks_bridge = []string{"1516166543107428386", "1516175965129277590", "1516139861596176434"}
+	Servers_permitidos map[string]bool
+	gist_carregado     bool = true
+	webhooks_bridge    []string
+	PALAVRA_MONITORADA string
+	Tonga              string
 )
 
 const (
-	DND_PATH           = "do_not_disturb.json"
-	WORD_COUNTER_PATH  = "word_counter.json"
-	PALAVRA_MONITORADA = "hitler"
-	Tonga              = "918671270885851187"
+	DND_PATH          = "do_not_disturb.json"
+	WORD_COUNTER_PATH = "word_counter.json"
 )
 
 func guildCreate(s *discordgo.Session, g *discordgo.GuildCreate) {
@@ -470,8 +461,66 @@ func HandlePalavraMonitorada(s *discordgo.Session, m *discordgo.MessageCreate, p
 	)
 }
 
+func requiredEnv(key string) (string, error) {
+	value := strings.TrimSpace(os.Getenv(key))
+	if value == "" {
+		return "", fmt.Errorf("%s ausente ou vazio", key)
+	}
+	return value, nil
+}
+
+func envList(key string) ([]string, error) {
+	value, err := requiredEnv(key)
+	if err != nil {
+		return nil, err
+	}
+
+	items := strings.Split(value, ",")
+	result := make([]string, 0, len(items))
+	for _, item := range items {
+		if item = strings.TrimSpace(item); item != "" {
+			result = append(result, item)
+		}
+	}
+	if len(result) == 0 {
+		return nil, fmt.Errorf("%s não contém nenhum valor", key)
+	}
+	return result, nil
+}
+
+func loadConfig() error {
+	var err error
+	if permitidos, err = envList("PERMITIDOS"); err != nil {
+		return err
+	}
+
+	servers, err := envList("SERVERS_PERMITIDOS")
+	if err != nil {
+		return err
+	}
+	Servers_permitidos = make(map[string]bool, len(servers))
+	for _, id := range servers {
+		Servers_permitidos[id] = true
+	}
+
+	if webhooks_bridge, err = envList("WEBHOOKS_BRIDGE"); err != nil {
+		return err
+	}
+	if PALAVRA_MONITORADA, err = requiredEnv("PALAVRA_MONITORADA"); err != nil {
+		return err
+	}
+	if Tonga, err = requiredEnv("TONGA"); err != nil {
+		return err
+	}
+	return nil
+}
+
 func main() {
 	_ = godotenv.Load()
+
+	if err := loadConfig(); err != nil {
+		log.Fatal("Erro na configuração: ", err)
+	}
 
 	token := os.Getenv("TOKEN")
 	CSGO = os.Getenv("CARGO_CSGO")
