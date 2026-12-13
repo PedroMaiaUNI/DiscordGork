@@ -45,7 +45,14 @@ const (
 	Comunicados = "1494165588120178798"
 )
 
-var cooldowns = make(map[string]time.Time)
+var (
+	cooldowns = make(map[string]time.Time)
+	// Captura a primeira URL suportada na mensagem (até o próximo espaço ou quebra de linha)
+	reFindURL = regexp.MustCompile(`https://(?:www\.|mobile\.)?(?:x\.com|twitter\.com|instagram\.com|pixiv\.net|facebook\.com)/[^\s<>]+`)
+
+	// Remove query string (?igsh=..., ?s=20, ?fbclid=..., etc.)
+	reQuery = regexp.MustCompile(`\?[^\s<>]*`)
+)
 
 // Do not disturb
 /* func Load_DND(path string) ([]string, error) {
@@ -364,61 +371,55 @@ func Update_Gist(gistID string, filename string, token string, frases []Frase) e
 // conserta os embedding
 
 func HandleFixEmbeds(s *discordgo.Session, m *discordgo.MessageCreate) {
-	content := m.Content
-	// Detecta links monitorados
-	if !strings.Contains(content, "https://x.com/") &&
-		!strings.Contains(content, "https://twitter.com/") &&
-		!strings.Contains(content, "https://instagram.com/") &&
-		!strings.Contains(content, "https://www.instagram.com/p") &&
-		!strings.Contains(content, "https://www.instagram.com/reel") &&
-		!strings.Contains(content, "https://www.pixiv.net/") &&
-		!strings.Contains(content, "https://www.facebook.com/share/") {
+	if m.Author == nil || (s.State.User != nil && m.Author.ID == s.State.User.ID) {
 		return
 	}
 
-	msg := content
-
-	// Twitter / X
-	if strings.Contains(content, "https://x.com/") {
-		re := regexp.MustCompile(`https://x\.com/`)
-		msg = re.ReplaceAllString(msg, "https://fixvx.com/")
-
-	} else if strings.Contains(content, "https://twitter.com/") {
-		re := regexp.MustCompile(`https://twitter\.com/`)
-		msg = re.ReplaceAllString(msg, "https://fixvx.com/")
-
-	} else if strings.Contains(content, "https://www.pixiv.net/") {
-		// Pixiv
-		re := regexp.MustCompile(`https://www\.pixiv\.net/`)
-		msg = re.ReplaceAllString(msg, "https://www.phixiv.net/")
-
-	} else if strings.Contains(content, "https://www.facebook.com/") {
-		// Facebook
-		re := regexp.MustCompile(`https://(www\.)?facebook\.com/`)
-		msg = re.ReplaceAllString(msg, "https://facebed.seria.moe/")
-	} else {
-		// Instagram
-		reBase := regexp.MustCompile(`https://(www\.)?instagram\.com/`)
-		msg = reBase.ReplaceAllString(msg, "https://www.oginstagram.com/")
-
-		// Remove parâmetros extras (reel / p)
-		reClean := regexp.MustCompile(`(https://www\.kkinstagram\.com/(reel|p)/[^/]+)/?.*`)
-		msg = reClean.ReplaceAllString(msg, `$1/`)
+	rawURL := reFindURL.FindString(m.Content)
+	if rawURL == "" {
+		return
 	}
 
-	// Suprime embed da mensagem original
-	flags := discordgo.MessageFlagsSuppressEmbeds
+	// Remove parâmetros de rastreamento via regex
+	cleanURL := reQuery.ReplaceAllString(rawURL, "")
+	cleanURL = strings.TrimRight(cleanURL, "/")
+
+	var fixed string
+
+	switch {
+	case strings.HasPrefix(cleanURL, "https://x.com/"),
+		strings.HasPrefix(cleanURL, "https://twitter.com/"),
+		strings.HasPrefix(cleanURL, "https://mobile.twitter.com/"):
+		fixed = regexp.MustCompile(`^https://(?:mobile\.)?(?:x|twitter)\.com/`).ReplaceAllString(cleanURL, "https://fixvx.com/")
+
+	case strings.HasPrefix(cleanURL, "https://www.pixiv.net/"),
+		strings.HasPrefix(cleanURL, "https://pixiv.net/"):
+		fixed = regexp.MustCompile(`^https://(?:www\.)?pixiv\.net/`).ReplaceAllString(cleanURL, "https://www.phixiv.net/")
+
+	case strings.HasPrefix(cleanURL, "https://www.facebook.com/share/"),
+		strings.HasPrefix(cleanURL, "https://facebook.com/share/"):
+		fixed = regexp.MustCompile(`^https://(?:www\.)?facebook\.com/`).ReplaceAllString(cleanURL, "https://facebed.seria.moe/")
+
+	case strings.HasPrefix(cleanURL, "https://www.instagram.com/p"),
+		strings.HasPrefix(cleanURL, "https://www.instagram.com/reel"),
+		strings.HasPrefix(cleanURL, "https://instagram.com/p"),
+		strings.HasPrefix(cleanURL, "https://instagram.com/reel"):
+		fixed = regexp.MustCompile(`^https://(?:www\.)?instagram\.com/`).ReplaceAllString(cleanURL, "https://www.oginstagram.com/")
+
+	default:
+		return
+	}
+
 	_, err := s.ChannelMessageEditComplex(&discordgo.MessageEdit{
 		Channel: m.ChannelID,
 		ID:      m.ID,
-		Flags:   flags,
+		Flags:   discordgo.MessageFlagsSuppressEmbeds,
 	})
 	if err != nil {
 		log.Println("Erro ao suprimir embed:", err)
 	}
 
-	_, err = s.ChannelMessageSend(m.ChannelID, msg)
-	if err != nil {
+	if _, err := s.ChannelMessageSend(m.ChannelID, fixed); err != nil {
 		log.Println("Erro ao enviar mensagem:", err)
 	}
 
