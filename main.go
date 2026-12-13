@@ -39,7 +39,7 @@ var (
 	gist_carregado     bool = true
 	webhooks_bridge    []string
 	PALAVRA_MONITORADA string
-	palavras		  []string
+	palavras           []string
 	Tonga              string
 )
 
@@ -78,6 +78,303 @@ func isNumber(s string) bool {
 	return err == nil
 }
 
+func slashCommands() []*discordgo.ApplicationCommand {
+	requiredString := func(name, description string) *discordgo.ApplicationCommandOption {
+		return &discordgo.ApplicationCommandOption{
+			Type:        discordgo.ApplicationCommandOptionString,
+			Name:        name,
+			Description: description,
+			Required:    true,
+		}
+	}
+
+	return []*discordgo.ApplicationCommand{
+		{Name: "ping", Description: "Verifica se o bot está online."},
+		{Name: "teste", Description: "Executa o teste interno do bot."},
+		{Name: "say", Description: "Envia uma mensagem.", Options: []*discordgo.ApplicationCommandOption{
+			requiredString("mensagem", "Mensagem a ser enviada."),
+		}},
+		{Name: "num", Description: "Mostra o contador de mensagens."},
+		{Name: "tabela", Description: "Envia o link da tabela."},
+		{Name: "addfrase", Description: "Adiciona uma frase.", Options: []*discordgo.ApplicationCommandOption{
+			requiredString("frase", "Texto da frase."),
+		}},
+		{Name: "rmfrase", Description: "Remove uma frase.", Options: []*discordgo.ApplicationCommandOption{
+			requiredString("frase", "Texto exato da frase."),
+		}},
+		{Name: "listfrases", Description: "Lista ou busca frases.", Options: []*discordgo.ApplicationCommandOption{
+			{
+				Type:        discordgo.ApplicationCommandOptionString,
+				Name:        "filtro",
+				Description: "Texto ou quantidade de frases.",
+			},
+			{
+				Type:        discordgo.ApplicationCommandOptionUser,
+				Name:        "autor",
+				Description: "Autor das frases.",
+			},
+		}},
+		{Name: "undo", Description: "Restaura o último backup de frases."},
+		{Name: "markov", Description: "Gera texto com a cadeia de Markov."},
+		{Name: "anime", Description: "Busca um anime.", Options: []*discordgo.ApplicationCommandOption{
+			requiredString("nome", "Nome do anime."),
+		}},
+		{Name: "manga", Description: "Busca um manga.", Options: []*discordgo.ApplicationCommandOption{
+			requiredString("nome", "Nome do manga."),
+		}},
+		{Name: "user", Description: "Busca um perfil de usuário.", Options: []*discordgo.ApplicationCommandOption{
+			requiredString("nome", "Nome do usuário."),
+		}},
+		{Name: "im", Description: "Busca imagens.", Options: []*discordgo.ApplicationCommandOption{
+			requiredString("consulta", "Termo da busca."),
+		}},
+		{Name: "inf", Description: "Altera a probabilidade de resposta.", Options: []*discordgo.ApplicationCommandOption{
+			{
+				Type:        discordgo.ApplicationCommandOptionInteger,
+				Name:        "probabilidade",
+				Description: "Novo valor inteiro.",
+				Required:    true,
+			},
+		}},
+		{Name: "attdata", Description: "Altera a data do midiacast.", Options: []*discordgo.ApplicationCommandOption{
+			requiredString("data", "Nova data."),
+		}},
+		{Name: "leite", Description: "Mostra a receita de leite."},
+	}
+}
+
+func commandReply(s *discordgo.Session, m *discordgo.MessageCreate, text string) {
+	if m.ID == "" {
+		if _, err := s.ChannelMessageSend(m.ChannelID, text); err != nil {
+			log.Printf("erro ao enviar resposta do comando: %v", err)
+		}
+		return
+	}
+	if _, err := s.ChannelMessageSendReply(m.ChannelID, text, m.Reference()); err != nil {
+		log.Printf("erro ao responder comando: %v", err)
+	}
+}
+
+func slashCommandMessage(s *discordgo.Session, i *discordgo.InteractionCreate) *discordgo.MessageCreate {
+	if i == nil || i.Interaction == nil || i.Type != discordgo.InteractionApplicationCommand {
+		return nil
+	}
+
+	data := i.ApplicationCommandData()
+	content := "!" + data.Name
+	var mentions []*discordgo.User
+
+	option := func(name string) *discordgo.ApplicationCommandInteractionDataOption {
+		return data.GetOption(name)
+	}
+
+	switch data.Name {
+	case "say":
+		if o := option("mensagem"); o != nil {
+			content += " " + o.StringValue()
+		}
+	case "addfrase", "rmfrase":
+		if o := option("frase"); o != nil {
+			content += " " + o.StringValue()
+		}
+	case "listfrases":
+		if o := option("autor"); o != nil {
+			user := o.UserValue(s)
+			mentions = []*discordgo.User{user}
+			content += " <@" + user.ID + ">"
+		} else if o := option("filtro"); o != nil {
+			content += " " + o.StringValue()
+		}
+	case "anime", "manga", "user":
+		if o := option("nome"); o != nil {
+			content += " " + o.StringValue()
+		}
+	case "im":
+		if o := option("consulta"); o != nil {
+			content += " " + o.StringValue()
+		}
+	case "inf":
+		if o := option("probabilidade"); o != nil {
+			content += " " + strconv.FormatInt(o.IntValue(), 10)
+		}
+	case "attdata":
+		if o := option("data"); o != nil {
+			content += " " + o.StringValue()
+		}
+	}
+
+	author := i.User
+	if i.Member != nil && i.Member.User != nil {
+		author = i.Member.User
+	}
+
+	return &discordgo.MessageCreate{
+		Message: &discordgo.Message{
+			ChannelID: i.ChannelID,
+			Content:   content,
+			Author:    author,
+			Mentions:  mentions,
+		},
+	}
+}
+
+func executeSlashCommand(s *discordgo.Session, i *discordgo.InteractionCreate) {
+	m := slashCommandMessage(s, i)
+	if m == nil {
+		return
+	}
+
+	switch i.ApplicationCommandData().Name {
+	case "ping":
+		commandReply(s, m, "pong 🏓")
+	case "teste":
+		if slices.Contains(permitidos, m.Author.ID) {
+			commandReply(s, m, "oiiii")
+		} else {
+			commandReply(s, m, "Sem permissão.")
+		}
+	case "say":
+		msg := strings.TrimSpace(strings.TrimPrefix(m.Content, "!say "))
+		if msg == "" || strings.Contains(msg, "@everyone") {
+			commandReply(s, m, "Mensagem inválida")
+			return
+		}
+		commandReply(s, m, msg)
+	case "num":
+		commandReply(s, m, strconv.FormatInt(atomic.LoadInt64(&n_mensagens), 10))
+	case "tabela":
+		commandReply(s, m, "https://cdn.discordapp.com/attachments/919309611885015140/1424473155061285025/image.png?ex=694a3fc1&is=6948ee41&hm=3fa4e96cce2b043b6f42e0fb5e7e405c191f6576c63773f8854d92a5838e908d&")
+	case "addfrase":
+		if gist_carregado {
+			handleAddFrase(s, m)
+		} else {
+			commandReply(s, m, "Função de frases indisponível.")
+		}
+	case "rmfrase":
+		if gist_carregado {
+			HandleRemoveFrase(s, m)
+		} else {
+			commandReply(s, m, "Função de frases indisponível.")
+		}
+	case "listfrases":
+		if gist_carregado {
+			HandleListFrases(s, m)
+		} else {
+			commandReply(s, m, "Função de frases indisponível.")
+		}
+	case "undo":
+		if gist_carregado {
+			HandleUndo(s, m)
+		} else {
+			commandReply(s, m, "Função de frases indisponível.")
+		}
+	case "markov":
+		HandleMarkov(s, m)
+	case "anime":
+		termo := strings.TrimSpace(strings.TrimPrefix(m.Content, "!anime "))
+		title, link, err := utils.SearchMedia("ANIME", termo)
+		if err != nil {
+			commandReply(s, m, "Erro: "+err.Error())
+			return
+		}
+		commandReply(s, m, fmt.Sprintf("**%s**: %s", title, link))
+	case "manga":
+		termo := strings.TrimSpace(strings.TrimPrefix(m.Content, "!manga "))
+		title, link, err := utils.SearchMedia("MANGA", termo)
+		if err != nil {
+			commandReply(s, m, "Erro: "+err.Error())
+			return
+		}
+		commandReply(s, m, fmt.Sprintf("**%s**: %s", title, link))
+	case "user":
+		name := strings.TrimSpace(strings.TrimPrefix(m.Content, "!user "))
+		user, err := utils.GetUserProfile(name)
+		if err != nil {
+			commandReply(s, m, "Erro: "+err.Error())
+			return
+		}
+		embed := &discordgo.MessageEmbed{
+			Title:       fmt.Sprintf("Perfil de %s", user.Name),
+			URL:         user.SiteUrl,
+			Description: user.About,
+			Color:       0x2E51A2,
+			Thumbnail: &discordgo.MessageEmbedThumbnail{
+				URL: user.Avatar.Large,
+			},
+		}
+		if _, err := s.ChannelMessageSendEmbed(m.ChannelID, embed); err != nil {
+			log.Printf("erro ao enviar perfil: %v", err)
+		}
+	case "im":
+		query := strings.TrimSpace(strings.TrimPrefix(m.Content, "!im "))
+		utils.HandleSearchCommand(s, m, query, os.Getenv("SERPER_API_KEY"))
+	case "inf":
+		if !slices.Contains(permitidos, m.Author.ID) {
+			commandReply(s, m, "Sem permissão.")
+			return
+		}
+		value := strings.TrimSpace(strings.TrimPrefix(m.Content, "!inf "))
+		if value == "" || !isNumber(value) {
+			commandReply(s, m, "Mensagem inválida")
+			return
+		}
+		inf, _ = strconv.ParseFloat(value, 64)
+		commandReply(s, m, "Probabilidade alterada.")
+	case "attdata":
+		if !slices.Contains(permitidos, m.Author.ID) {
+			commandReply(s, m, "Sem permissão.")
+			return
+		}
+		midiacast = strings.TrimSpace(strings.TrimPrefix(m.Content, "!attdata "))
+		commandReply(s, m, "data alterada para "+midiacast)
+	case "leite":
+		commandReply(s, m, `**LEITE
+ingredientes
+meu pau
+
+ferramentas
+sua mão
+
+instruções
+1. bate uma pra mim**`)
+	}
+}
+
+func slashCommandHandler(s *discordgo.Session, i *discordgo.InteractionCreate) {
+	if i == nil || i.Interaction == nil || i.Type != discordgo.InteractionApplicationCommand {
+		return
+	}
+
+	err := s.InteractionRespond(i.Interaction, &discordgo.InteractionResponse{
+		Type: discordgo.InteractionResponseDeferredChannelMessageWithSource,
+	})
+	if err != nil {
+		log.Printf("erro ao confirmar slash command: %v", err)
+		return
+	}
+
+	executeSlashCommand(s, i)
+
+	content := "Comando executado."
+	if _, err := s.InteractionResponseEdit(i.Interaction, &discordgo.WebhookEdit{
+		Content: &content,
+	}); err != nil {
+		log.Printf("erro ao atualizar resposta do slash command: %v", err)
+	}
+}
+
+func registerSlashCommands(s *discordgo.Session) error {
+	if s.State.Application == nil || s.State.Application.ID == "" {
+		return fmt.Errorf("application ID indisponível")
+	}
+	_, err := s.ApplicationCommandBulkOverwrite(
+		s.State.Application.ID,
+		"",
+		slashCommands(),
+	)
+	return err
+}
+
 func iniciarAgendador(s *discordgo.Session) {
 
 	loc, _ := time.LoadLocation("America/Sao_Paulo")
@@ -110,7 +407,7 @@ func handleAddFrase(s *discordgo.Session, m *discordgo.MessageCreate) {
 
 	saveFrasesAsync()
 
-	s.ChannelMessageSendReply(m.ChannelID, "✅ Frase adicionada!", m.Reference())
+	commandReply(s, m, "✅ Frase adicionada!")
 }
 
 func HandleListFrases(s *discordgo.Session, m *discordgo.MessageCreate) {
@@ -118,11 +415,7 @@ func HandleListFrases(s *discordgo.Session, m *discordgo.MessageCreate) {
 	defer frasesMu.RUnlock()
 
 	if len(frasesCache) == 0 {
-		s.ChannelMessageSendReply(
-			m.ChannelID,
-			"⚠️ Nenhuma frase cadastrada ainda.",
-			m.Reference(),
-		)
+		commandReply(s, m, "⚠️ Nenhuma frase cadastrada ainda.")
 		return
 	}
 
@@ -145,26 +438,26 @@ func HandleListFrases(s *discordgo.Session, m *discordgo.MessageCreate) {
 				strings.ToLower(f.Texto),
 				strings.ToLower(termo),
 			) {
-				s.ChannelMessageSendReply(
-					m.ChannelID,
+				commandReply(
+					s,
+					m,
 					fmt.Sprintf(
 						"🧾 Frase encontrada:\n\"%s\"\n👤 Autor: %s",
 						f.Texto,
 						f.Autor,
 					),
-					m.Reference(),
 				)
 				return
 			}
 		}
 
-		s.ChannelMessageSendReply(
-			m.ChannelID,
+		commandReply(
+			s,
+			m,
 			fmt.Sprintf(
 				"❌ Nenhuma frase contendo \"%s\" foi encontrada.",
 				termo,
 			),
-			m.Reference(),
 		)
 		return
 	}
@@ -179,11 +472,7 @@ func HandleListFrases(s *discordgo.Session, m *discordgo.MessageCreate) {
 		}
 
 		if autorFiltro == "" {
-			s.ChannelMessageSendReply(
-				m.ChannelID,
-				"❌ Não foi possível identificar o autor.",
-				m.Reference(),
-			)
+			commandReply(s, m, "❌ Não foi possível identificar o autor.")
 			return
 		}
 
@@ -195,13 +484,13 @@ func HandleListFrases(s *discordgo.Session, m *discordgo.MessageCreate) {
 		}
 
 		if len(frasesAutor) == 0 {
-			s.ChannelMessageSendReply(
-				m.ChannelID,
+			commandReply(
+				s,
+				m,
 				fmt.Sprintf(
 					"❌ Nenhuma frase encontrada para o autor %s",
 					autorFiltro,
 				),
-				m.Reference(),
 			)
 			return
 		}
@@ -216,14 +505,14 @@ func HandleListFrases(s *discordgo.Session, m *discordgo.MessageCreate) {
 			msg = msg[:1900]
 		}
 
-		s.ChannelMessageSendReply(
-			m.ChannelID,
+		commandReply(
+			s,
+			m,
 			fmt.Sprintf(
 				"📚 **Frases de %s:**\n%s",
 				autorFiltro,
 				msg,
 			),
-			m.Reference(),
 		)
 		return
 	}
@@ -247,11 +536,7 @@ func HandleListFrases(s *discordgo.Session, m *discordgo.MessageCreate) {
 	}
 
 	if len(semLinks) == 0 {
-		s.ChannelMessageSendReply(
-			m.ChannelID,
-			"⚠️ Todas as frases são links e foram ocultadas da listagem.",
-			m.Reference(),
-		)
+		commandReply(s, m, "⚠️ Todas as frases são links e foram ocultadas da listagem.")
 		return
 	}
 
@@ -275,22 +560,18 @@ func HandleListFrases(s *discordgo.Session, m *discordgo.MessageCreate) {
 
 	msg := b.String()
 	if len(msg) > 1900 {
-		s.ChannelMessageSendReply(
-			m.ChannelID,
-			"⚠️ Resultado muito longo. Tente um número menor (ex: `!listfrases 5`).",
-			m.Reference(),
-		)
+		commandReply(s, m, "⚠️ Resultado muito longo. Tente um número menor (ex: `!listfrases 5`).")
 		return
 	}
 
-	s.ChannelMessageSendReply(
-		m.ChannelID,
+	commandReply(
+		s,
+		m,
 		fmt.Sprintf(
 			"📜 **Últimas %d frases (sem links):**\n%s",
 			len(ultimas),
 			msg,
 		),
-		m.Reference(),
 	)
 
 }
@@ -320,12 +601,12 @@ func HandleRemoveFrase(s *discordgo.Session, m *discordgo.MessageCreate) {
 			frasesCache = append(frasesCache[:i], frasesCache[i+1:]...)
 			utils.BackupFrases(frasesCache)
 			saveFrasesAsync()
-			s.ChannelMessageSendReply(m.ChannelID, "✅ Frase removida.", m.Reference())
+			commandReply(s, m, "✅ Frase removida.")
 			return
 		}
 	}
 
-	s.ChannelMessageSendReply(m.ChannelID, "❌ Frase não encontrada.", m.Reference())
+	commandReply(s, m, "❌ Frase não encontrada.")
 
 }
 
@@ -333,11 +614,7 @@ func HandleMarkov(s *discordgo.Session, m *discordgo.MessageCreate) {
 	texto := mc.Generate("", 30)
 
 	if texto == "" {
-		s.ChannelMessageSendReply(
-			m.ChannelID,
-			"⚠️ Ainda não tenho dados suficientes para gerar texto.",
-			m.Reference(),
-		)
+		commandReply(s, m, "⚠️ Ainda não tenho dados suficientes para gerar texto.")
 		return
 	}
 
@@ -360,11 +637,7 @@ func HandleAutoMessage(s *discordgo.Session, m *discordgo.MessageCreate) {
 func HandleUndo(s *discordgo.Session, m *discordgo.MessageCreate) {
 	frasesBackup, err := utils.LoadLastBackup()
 	if err != nil {
-		s.ChannelMessageSendReply(
-			m.ChannelID,
-			"❌ Nenhum backup encontrado para restaurar.",
-			m.Reference(),
-		)
+		commandReply(s, m, "❌ Nenhum backup encontrado para restaurar.")
 		return
 	}
 
@@ -375,22 +648,14 @@ func HandleUndo(s *discordgo.Session, m *discordgo.MessageCreate) {
 		frasesBackup,
 	)
 	if err != nil {
-		s.ChannelMessageSendReply(
-			m.ChannelID,
-			"❌ Erro ao restaurar o backup.",
-			m.Reference(),
-		)
+		commandReply(s, m, "❌ Erro ao restaurar o backup.")
 		return
 	}
 	frasesMu.Lock()
 	frasesCache = frasesBackup
 	frasesMu.Unlock()
 
-	s.ChannelMessageSendReply(
-		m.ChannelID,
-		"♻️ Backup restaurado com sucesso!",
-		m.Reference(),
-	)
+	commandReply(s, m, "♻️ Backup restaurado com sucesso!")
 }
 
 func HandlePalavraMonitorada(s *discordgo.Session, m *discordgo.MessageCreate, palavras []string) {
@@ -426,11 +691,7 @@ func HandlePalavra(s *discordgo.Session, m *discordgo.MessageCreate, palavra str
 
 		_ = utils.Save_WordCounter(WORD_COUNTER_PATH, counter)
 
-		s.ChannelMessageSendReply(
-			m.ChannelID,
-			fmt.Sprintf(`Primeira vez que falamos "%s".`, palavra),
-			m.Reference(),
-		)
+		commandReply(s, m, fmt.Sprintf(`Primeira vez que falamos "%s".`, palavra))
 		return
 	}
 
@@ -460,10 +721,10 @@ func HandlePalavra(s *discordgo.Session, m *discordgo.MessageCreate, palavra str
 
 	_ = utils.Save_WordCounter(WORD_COUNTER_PATH, counter)
 
-	s.ChannelMessageSendReply(
-		m.ChannelID,
+	commandReply(
+		s,
+		m,
 		msg,
-		m.Reference(),
 	)
 }
 
@@ -565,8 +826,12 @@ func main() {
 	dg.AddHandler(messageCreate)
 	dg.AddHandler(guildCreate)
 	dg.AddHandler(utils.InteractionHandler)
+	dg.AddHandler(slashCommandHandler)
 	if err := dg.Open(); err != nil {
 		log.Fatal(err)
+	}
+	if err := registerSlashCommands(dg); err != nil {
+		log.Fatal("Erro ao registrar slash commands: ", err)
 	}
 
 	fmt.Println("Bot online 🚀")
@@ -645,8 +910,8 @@ func messageCreate(s *discordgo.Session, m *discordgo.MessageCreate) {
 					return
 				}
 				if len(texto) > 1900 {
-                	texto = texto[:1900] + "... mucho testo (limite de tamanho)"
-            	}
+					texto = texto[:1900] + "... mucho testo (limite de tamanho)"
+				}
 
 				// Envia o texto no canal
 				mensagemResposta := fmt.Sprintf("🗣️ **Transcrição:**\n> %s", texto)
