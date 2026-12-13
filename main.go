@@ -776,7 +776,7 @@ func loadConfig() error {
 	if PALAVRA_MONITORADA, err = requiredEnv("PALAVRA_MONITORADA"); err != nil {
 		return err
 	}
-	palavras = strings.Split(PALAVRA_MONITORADA, ",")
+	palavras = strings.Split(PALAVRA_MONITORADA, ", ")
 	if Tonga, err = requiredEnv("TONGA"); err != nil {
 		return err
 	}
