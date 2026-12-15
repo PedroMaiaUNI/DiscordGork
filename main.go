@@ -114,7 +114,6 @@ func slashCommands() []*discordgo.ApplicationCommand {
 				Description: "Autor das frases.",
 			},
 		}},
-		{Name: "undo", Description: "Restaura o último backup de frases."},
 		{Name: "markov", Description: "Gera texto com a cadeia de Markov."},
 		{Name: "anime", Description: "Busca um anime.", Options: []*discordgo.ApplicationCommandOption{
 			requiredString("nome", "Nome do anime."),
@@ -139,7 +138,23 @@ func slashCommands() []*discordgo.ApplicationCommand {
 		{Name: "attdata", Description: "Altera a data do midiacast.", Options: []*discordgo.ApplicationCommandOption{
 			requiredString("data", "Nova data."),
 		}},
-		{Name: "leite", Description: "Mostra a receita de leite."},
+		{Name: "avif2gif", Description: "Converte AV1 Image File Format para gif.", Options: []*discordgo.ApplicationCommandOption{
+			{
+				Type: discordgo.ApplicationCommandOptionAttachment,
+				Name: "arquivo",
+				Description: "arquivo .avif",
+				Required: false,
+			},
+
+		}},
+		/* {Name: "ffmpeg", Description: "Executa um comando customizado do FFmpeg", Options: []*discordgo.ApplicationCommandOption{
+			{
+				Type: discordgo.ApplicationCommandOptionAttachment,
+				Name: "arquivo",
+				Description: "arquivo a ser manipulado",
+				Required: true,
+			},
+			}},*/ 
 	}
 }
 
@@ -227,11 +242,14 @@ func executeSlashCommand(s *discordgo.Session, i *discordgo.InteractionCreate) {
 	switch i.ApplicationCommandData().Name {
 	case "ping":
 		commandReply(s, m, "pong 🏓")
+		return
 	case "teste":
 		if slices.Contains(permitidos, m.Author.ID) {
 			commandReply(s, m, "oiiii")
+			return
 		} else {
 			commandReply(s, m, "Sem permissão.")
+			return
 		}
 	case "say":
 		msg := strings.TrimSpace(strings.TrimPrefix(m.Content, "!say "))
@@ -240,36 +258,48 @@ func executeSlashCommand(s *discordgo.Session, i *discordgo.InteractionCreate) {
 			return
 		}
 		commandReply(s, m, msg)
+		return
 	case "num":
 		commandReply(s, m, strconv.FormatInt(atomic.LoadInt64(&n_mensagens), 10))
+		return
 	case "tabela":
 		commandReply(s, m, "https://cdn.discordapp.com/attachments/919309611885015140/1424473155061285025/image.png?ex=694a3fc1&is=6948ee41&hm=3fa4e96cce2b043b6f42e0fb5e7e405c191f6576c63773f8854d92a5838e908d&")
+		return
 	case "addfrase":
 		if gist_carregado {
 			handleAddFrase(s, m)
+			return
 		} else {
 			commandReply(s, m, "Função de frases indisponível.")
+			return
 		}
 	case "rmfrase":
 		if gist_carregado {
 			HandleRemoveFrase(s, m)
+			return
 		} else {
 			commandReply(s, m, "Função de frases indisponível.")
+			return
 		}
 	case "listfrases":
 		if gist_carregado {
 			HandleListFrases(s, m)
+			return
 		} else {
 			commandReply(s, m, "Função de frases indisponível.")
+			return
 		}
 	case "undo":
 		if gist_carregado {
 			HandleUndo(s, m)
+			return
 		} else {
 			commandReply(s, m, "Função de frases indisponível.")
+			return
 		}
 	case "markov":
 		HandleMarkov(s, m)
+		return
 	case "anime":
 		termo := strings.TrimSpace(strings.TrimPrefix(m.Content, "!anime "))
 		title, link, err := utils.SearchMedia("ANIME", termo)
@@ -278,6 +308,7 @@ func executeSlashCommand(s *discordgo.Session, i *discordgo.InteractionCreate) {
 			return
 		}
 		commandReply(s, m, fmt.Sprintf("**%s**: %s", title, link))
+		return
 	case "manga":
 		termo := strings.TrimSpace(strings.TrimPrefix(m.Content, "!manga "))
 		title, link, err := utils.SearchMedia("MANGA", termo)
@@ -286,6 +317,7 @@ func executeSlashCommand(s *discordgo.Session, i *discordgo.InteractionCreate) {
 			return
 		}
 		commandReply(s, m, fmt.Sprintf("**%s**: %s", title, link))
+		return
 	case "user":
 		name := strings.TrimSpace(strings.TrimPrefix(m.Content, "!user "))
 		user, err := utils.GetUserProfile(name)
@@ -305,9 +337,11 @@ func executeSlashCommand(s *discordgo.Session, i *discordgo.InteractionCreate) {
 		if _, err := s.ChannelMessageSendEmbed(m.ChannelID, embed); err != nil {
 			log.Printf("erro ao enviar perfil: %v", err)
 		}
+		return
 	case "im":
 		query := strings.TrimSpace(strings.TrimPrefix(m.Content, "!im "))
 		utils.HandleSearchCommand(s, m, query, os.Getenv("SERPER_API_KEY"))
+		return
 	case "inf":
 		if !slices.Contains(permitidos, m.Author.ID) {
 			commandReply(s, m, "Sem permissão.")
@@ -320,6 +354,7 @@ func executeSlashCommand(s *discordgo.Session, i *discordgo.InteractionCreate) {
 		}
 		inf, _ = strconv.ParseFloat(value, 64)
 		commandReply(s, m, "Probabilidade alterada.")
+		return
 	case "attdata":
 		if !slices.Contains(permitidos, m.Author.ID) {
 			commandReply(s, m, "Sem permissão.")
@@ -327,6 +362,7 @@ func executeSlashCommand(s *discordgo.Session, i *discordgo.InteractionCreate) {
 		}
 		midiacast = strings.TrimSpace(strings.TrimPrefix(m.Content, "!attdata "))
 		commandReply(s, m, "data alterada para "+midiacast)
+		return
 	case "leite":
 		commandReply(s, m, `**LEITE
 ingredientes
@@ -337,6 +373,10 @@ sua mão
 
 instruções
 1. bate uma pra mim**`)
+		return
+	case "avif2gif":
+		utils.HandleAvif2Gif(s,i)
+		return
 	}
 }
 
