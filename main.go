@@ -147,6 +147,14 @@ func slashCommands() []*discordgo.ApplicationCommand {
 			},
 
 		}},
+		{Name: "webm2mp4", Description: "converte um video .webm para .mp4", Options: []*discordgo.ApplicationCommandOption{
+			{
+				Type: discordgo.ApplicationCommandOptionAttachment,
+				Name: "arquivo",
+				Description: "arquivo .mp4",
+				Required: false,
+			},
+		}},
 		/* {Name: "ffmpeg", Description: "Executa um comando customizado do FFmpeg", Options: []*discordgo.ApplicationCommandOption{
 			{
 				Type: discordgo.ApplicationCommandOptionAttachment,
@@ -154,7 +162,7 @@ func slashCommands() []*discordgo.ApplicationCommand {
 				Description: "arquivo a ser manipulado",
 				Required: true,
 			},
-			}},*/ 
+			}}, */
 	}
 }
 
@@ -376,6 +384,9 @@ instruções
 		return
 	case "avif2gif":
 		utils.HandleAvif2Gif(s,i)
+		return
+	case "webm2mp4":
+		utils.HandleWebm2Mp4(s,i)
 		return
 	}
 }
